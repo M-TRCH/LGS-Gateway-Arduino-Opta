@@ -58,6 +58,29 @@ row 10, where the board (module 104) sat.
 - **Test:** Std-11, a board at 247 on row 5's channel with the hub parked on row 10: FIND 53 finds it, SETID 247 → 53
   succeeds.
 
+## 4. A dead hub channel trips false `bus_quiet` and slows the whole cabinet ~10x
+
+Found in the fault test of 2026-11-16 on Std-10 (Test Tool `docs/TEST-fault-lan-power-module.md`, step 3): hub channel 8
+(row 10, ids 101-104) was pulled out for 69 min, 17:17-18:25, with a pharmacy soak running.
+
+- **What was right:** only those four ids failed; the other 36 modules had 0 fails, no `link_lost` loop, and 101-104 came
+  back by themselves (power-on reboot) when the channel was reinserted.
+- **False `bus_quiet`:** the gateway logged ~50 of them (a=1 p=6, then a=2 p=5..19, every 2-6 min). The soak polls ids in
+  order, so four dead ids in a row give six consecutive RTU timeouts (with the heal retries), which is the signature
+  `bus_quiet` reserves for "every slave silent at once" (a cabinet losing power). The claim "one dead module can never trip
+  it" holds for one or two dead ids only. On a site log the event would point at a power cut that never happened.
+- **Slow passes:** 252 passes per 30 min fell to 27 (~67 s per pass) while the channel was dead. Each dead id costs the
+  150 ms reply window plus the broadcast re-sync and retry (`rtu_heal` summaries: 60-65 failed repairs per 10 min), and the
+  hub hold on every crossing onto the dead channel. The client's other cabinets were unaffected; this cabinet's picks wait.
+- **Until fixed:** none needed for normal running (a dead channel is a hardware fault someone must fix); when reading a log,
+  treat `bus_quiet` as a power cut only if the soak/server saw **every** id silent, not a block of one row.
+- **Fix:** count `bus_quiet` over **distinct hub channels** (or distinct rows) rather than consecutive timeouts, so it needs
+  silence on more than one channel; and stop healing an id that failed its last N repairs (back off: try it once a minute
+  until it answers), so one dead row cannot cost every pass the retry budget. Keep the first-reply window as it is
+  (CLAUDE.md: the modules' stats-flush stall).
+- **Test:** Std-10, pull one hub channel during a soak: no `bus_quiet`, pass rate within ~10 % of normal after the first
+  minute, the row is picked up again when reinserted; cut the whole shelf: `bus_quiet` still fires.
+
 ## Still open, not code (as of 2026-11-10)
 
 - **Site rollout:** only Chest-Std-11 runs 1.15.0; the other 11 bench cabinets were on 1.14.0 at release. Flash the
